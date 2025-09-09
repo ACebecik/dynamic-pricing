@@ -1,38 +1,45 @@
 import unittest
-from duopoly import p, State, RingBuffer, RLS2
+import numpy as np
+from duopoly import RingBuffer, RLS2, State, p
 
-class TestStructures(unittest.TestCase):
-    def test_ringbuffer_rollover(self):
+class TestRingBuffer(unittest.TestCase):
+    def test_push_and_count(self):
         rb = RingBuffer.create(3)
-        rb.push(1, 10)
-        rb.push(2, 20)
-        rb.push(3, 30)
-        rb.push(4, 40)  # should overwrite the oldest
+        rb.push(10, 100)
+        rb.push(20, 200)
+        self.assertEqual(rb.count(), 2)
+        rb.push(30, 300)
+        self.assertEqual(rb.count(), 3)
+        # Rollover
+        rb.push(40, 400)
+        self.assertEqual(rb.count(), 3)
+        self.assertEqual(rb.prices[0], 40)  # overwritten first
+        self.assertEqual(rb.qty[0], 400)
 
-        # Use direct arrays instead of .values()
-        count = rb.count()
-        self.assertEqual(count, 3)
-        # oldest should have been overwritten
-        self.assertIn(2.0, rb.prices)
-        self.assertIn(20.0, rb.qty)
-
-    def test_rls_update(self):
+class TestRLS2(unittest.TestCase):
+    def test_update_predict(self):
         rls = RLS2.create()
-        rls.update(1.0, 2.0)
-        rls.update(2.0, 4.0)
-        a, b = rls.theta
-        # should be close to y = 2x
-        self.assertAlmostEqual(b, 2.0, delta=0.5)
+        # simple linear relation: q = 2*p + 1
+        for p_val in [1, 2, 3, 4, 5]:
+            rls.update(p_val, 2*p_val+1, comp_p=0.0)
+        # prediction close to real
+        pred = rls.predict_q(6, 0.0)
+        self.assertAlmostEqual(pred, 13.0, delta=1.0)
 
-class TestPricing(unittest.TestCase):
-    def test_p_function_runs(self):
-        # cold start call
-        price, state = p(min_price=1.0, max_price=10.0)
+class TestStateAndPricing(unittest.TestCase):
+    def test_state_creation(self):
+        st = State.create()
+        self.assertEqual(st.t, 0)
+        self.assertEqual(st.rb.count(), 0)
+        self.assertEqual(len(st.rls.theta), 3)
+
+    def test_pricing_function_returns_bounds(self):
+        price, info = p(min_price=1.0, max_price=10.0)
         self.assertTrue(1.0 <= price <= 10.0)
-        # feed in one observation with kwargs style
-        obs = dict(min_price=1.0, max_price=10.0, last_price=5.0, last_quantity=8.0)
-        price, state = p(information_dump=state, **obs)
-        self.assertTrue(1.0 <= price <= 10.0)
+        # Feed back last observation
+        obs = {"min_price": 1.0, "max_price": 10.0, "last_price": price, "last_quantity": 5.0, "competitor_price": 7.0}
+        price2, info2 = p(information_dump=info, **obs)
+        self.assertTrue(1.0 <= price2 <= 10.0)
 
 if __name__ == "__main__":
     unittest.main()
